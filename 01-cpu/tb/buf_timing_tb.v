@@ -76,29 +76,40 @@ module buf_timing_tb;
     always #(CLK_PERIOD/2) clk = ~clk;
 
     // ---- 边沿监视（所有 prev 在前，避免用前未声明）----
+    time rx_rise_t = 0;
+    time iv_rise_t = 0;
+    time tx_rise_t = 0;
     reg prev_in_valid = 1'b0;
     reg prev_in_ack   = 1'b0;
     reg prev_tx_busy  = 1'b0;
     reg prev_rx_valid = 1'b0;
 
     always @(posedge clk) begin
-        if (rx_valid && !prev_rx_valid)
-            $display("[%0t ns] rx_valid  只亮这一拍，rx_data = 0x%02h", $time, rx_data);
+        if (rx_valid && !prev_rx_valid) begin
+            rx_rise_t = $time;
+            $display("[%0t] rx_valid 拉高，rx_data = 0x%02h", $time, rx_data);
+        end
+        if (!rx_valid && prev_rx_valid)
+            $display("[%0t] rx_valid 落下 —— 只持续了 %0t（1 个时钟周期）", $time, $time - rx_rise_t);
 
         if (in_valid && !prev_in_valid) begin
-            $display("[%0t ns] in_valid  拉高（in_buf 把字节挂住了）", $time);
-            $display("[%0t ns]           in_data = 0x%02h '%c'", $time, in_data, in_data);
+            iv_rise_t = $time;
+            $display("[%0t] in_valid 拉高（in_buf 把字节挂住了）in_data = 0x%02h '%c'", $time, in_data, in_data);
         end
         if (!in_valid && prev_in_valid)
-            $display("[%0t ns] in_valid  落下（被取走了）", $time);
+            $display("[%0t] in_valid 落下（被取走了）", $time);
 
-        if (in_ack && !prev_in_ack)
-            $display("[%0t ns] in_ack    拉高（CPU 把字节取走了）", $time);
+        if (in_ack && !prev_in_ack) begin
+            $display("[%0t] in_ack 拉高（CPU 把字节取走）", $time);
+            $display("[%0t]          in_valid 到 in_ack 之间隔了 %0t", $time, $time - iv_rise_t);
+        end
 
-        if (tx_busy && !prev_tx_busy)
-            $display("[%0t ns] tx_busy   拉高（开始发字节，要 87us）", $time);
+        if (tx_busy && !prev_tx_busy) begin
+            tx_rise_t = $time;
+            $display("[%0t] tx_busy 拉高（开始发一个字节）", $time);
+        end
         if (!tx_busy && prev_tx_busy)
-            $display("[%0t ns] tx_busy   落下（发送完成）", $time);
+            $display("[%0t] tx_busy 落下 —— 这次发了 %0t", $time, $time - tx_rise_t);
 
         prev_in_valid <= in_valid;
         prev_in_ack   <= in_ack;
@@ -110,7 +121,7 @@ module buf_timing_tb;
     integer i;
     task send_byte(input [7:0] d);
         begin
-            $display("[%0t ns] TB 开始发送 0x%02h '%c'", $time, d, d);
+            $display("[%0t] TB 开始发送 0x%02h '%c'", $time, d, d);
             rx_line = 1'b0;                              // 起始位
             repeat (CLKS_PER_BIT) @(posedge clk);
             for (i = 0; i < 8; i = i + 1) begin
@@ -126,13 +137,14 @@ module buf_timing_tb;
     initial begin
         $dumpfile("buf_timing.vcd");
         $dumpvars(0, buf_timing_tb);
+        $timeformat(-9, 1, " ns", 12);      // 让 %0t 按纳秒打印，并且对齐
 
         rst     = 1'b1;
         rx_line = 1'b1;
 
         repeat (20) @(posedge clk);
         $display("");
-        $display("[%0t ns] 复位释放：CPU 应该停在 PC=0 的 IN 上等数据", $time);
+        $display("[%0t] 复位释放：CPU 应该停在 PC=0 的 IN 上等数据", $time);
         rst = 1'b0;
 
         repeat (20) @(posedge clk);
@@ -141,7 +153,7 @@ module buf_timing_tb;
         repeat (CLKS_PER_BIT * 32) @(posedge clk);
 
         $display("");
-        $display("[%0t ns] 结束：halted = %0d, dbg_a = 0x%02h", $time, halted, dbg_a);
+        $display("[%0t] 结束：halted = %0d, dbg_a = 0x%02h", $time, halted, dbg_a);
         $display("");
         $display("请在 GTKWave 里确认三件事：");
         $display("  1. rx_valid 是不是只有 1 拍？（放大到 ns 级才看得见）");
