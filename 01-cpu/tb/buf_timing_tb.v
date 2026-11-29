@@ -1,16 +1,18 @@
 // buf_timing_tb.v —— 教学测试台：把 in_buf 和 out_ready 的时序画出来
 //
-// 跑法（在 01-cpu 目录下）：
+// 跑法（在 01-cpu 目录下，Ubuntu 虚拟机）：
+//     ./tb/run_buf_timing.sh
+// 或手动：
 //     cp programs/buf_demo.hex programs/prog.hex
 //     iverilog -o buf_timing.vvp rtl/cpu.v rtl/uart_rx.v rtl/uart_tx.v rtl/in_buf.v tb/buf_timing_tb.v
 //     vvp buf_timing.vvp
 //     gtkwave buf_timing.vcd &
 //
-// 波形里重点看这几条（从上到下建议顺序）：
+// 波形里重点看这几条（建议按这个顺序拖进 GTKWave）：
 //     rx_line     串口线本身：起始位 + 8 个数据位 + 停止位
-//     rx_valid    ★ 只有 1 拍（37ns）—— 放到最大才看得见
-//     in_valid    ★ 一直高，直到 in_ack
-//     in_ack      ★ CPU 取走后给的 1 拍应答
+//     rx_valid    只有 1 拍（37ns）—— 要放大到纳秒级才看得见
+//     in_valid    一直高，直到 in_ack 把它取走
+//     in_ack      CPU 取走后回的 1 拍应答
 //     in_data     取到的字节（0x41 = 'A'）
 //     tx_busy     发一个字节要 87us（2340 拍）
 //     out_ready   = !tx_busy
@@ -21,7 +23,7 @@
 module buf_timing_tb;
 
     localparam integer CLKS_PER_BIT = 234;      // 27 MHz / 115200
-    localparam real    CLK_PERIOD   = 37.037;   // 27 MHz
+    localparam real    CLK_PERIOD   = 37.037;   // 27 MHz ~ 37ns
 
     reg  clk, rst;
     reg  rx_line;
@@ -55,7 +57,7 @@ module buf_timing_tb;
         .rx_data(rx_data), .rx_valid(rx_valid)
     );
 
-    // ---- 缓冲 ----
+    // ---- 缓冲：这里就是"为什么需要它"的答案 ----
     in_buf u_buf (
         .clk(clk), .rst(rst),
         .src_data(rx_data), .src_valid(rx_valid),
@@ -69,28 +71,40 @@ module buf_timing_tb;
         .tx(tx_line), .tx_busy(tx_busy)
     );
 
+    // ---- 时钟 ----
     initial clk = 1'b0;
     always #(CLK_PERIOD/2) clk = ~clk;
 
-    // ---- 监视：把关键事件的时刻打印出来，和波形互相印证 ----
-    always @(posedge clk) begin
-        if (rx_valid)  $display("[%0t ns] rx_valid  拉高，rx_data = 0x%02h", $time, rx_data);
-        if (in_valid && !$past_valid_dummy) ;
-    end
+    // ---- 边沿监视（所有 prev 在前，避免用前未声明）----
+    reg prev_in_valid = 1'b0;
+    reg prev_in_ack   = 1'b0;
+    reg prev_tx_busy  = 1'b0;
+    reg prev_rx_valid = 1'b0;
 
-    reg prev_in_valid = 1'b0, prev_in_ack = 1'b0, prev_out_valid = 1'b0;
     always @(posedge clk) begin
-        if (in_valid && !prev_in_valid)  $display("[%0t ns] in_valid  拉高（in_buf 把字节挂住了）", $time);
-        if (in_ack && !prev_in_ack)      $display("[%0t ns] in_ack    拉高（CPU 把字节取走了）", $time);
-        if (in_valid && !prev_in_valid)  $display("[%0t ns]           in_data = 0x%02h '%c'", $time, in_data, in_data);
-        if (~in_valid && prev_in_valid)  $display("[%0t ns] in_valid  落下", $time);
-        if (tx_busy && !prev_tx_busy)    $display("[%0t ns] tx_busy   拉高（开始发一个字节，要 87us）", $time);
-        if (!tx_busy && prev_tx_busy)    $display("[%0t ns] tx_busy   落下（发送完成）", $time);
-        prev_in_valid  <= in_valid;
-        prev_in_ack    <= in_ack;
-        prev_tx_busy   <= tx_busy;
+        if (rx_valid && !prev_rx_valid)
+            $display("[%0t ns] rx_valid  只亮这一拍，rx_data = 0x%02h", $time, rx_data);
+
+        if (in_valid && !prev_in_valid) begin
+            $display("[%0t ns] in_valid  拉高（in_buf 把字节挂住了）", $time);
+            $display("[%0t ns]           in_data = 0x%02h '%c'", $time, in_data, in_data);
+        end
+        if (!in_valid && prev_in_valid)
+            $display("[%0t ns] in_valid  落下（被取走了）", $time);
+
+        if (in_ack && !prev_in_ack)
+            $display("[%0t ns] in_ack    拉高（CPU 把字节取走了）", $time);
+
+        if (tx_busy && !prev_tx_busy)
+            $display("[%0t ns] tx_busy   拉高（开始发字节，要 87us）", $time);
+        if (!tx_busy && prev_tx_busy)
+            $display("[%0t ns] tx_busy   落下（发送完成）", $time);
+
+        prev_in_valid <= in_valid;
+        prev_in_ack   <= in_ack;
+        prev_tx_busy  <= tx_busy;
+        prev_rx_valid <= rx_valid;
     end
-    reg prev_tx_busy = 1'b0;
 
     // ---- TB 发一个字节 ----
     integer i;
@@ -105,35 +119,34 @@ module buf_timing_tb;
             end
             rx_line = 1'b1;                              // 停止位
             repeat (CLKS_PER_BIT) @(posedge clk);
-            $display("[%0t ns] TB 发送完成", $time);
         end
     endtask
 
     // ---- 主流程 ----
     initial begin
         $dumpfile("buf_timing.vcd");
-        $dumpvars(0, buf_timing_tb);        // 深度 0 = 把内部所有信号都录进去
+        $dumpvars(0, buf_timing_tb);
 
         rst     = 1'b1;
         rx_line = 1'b1;
 
         repeat (20) @(posedge clk);
-        $display("[%0t ns] 复位释放，CPU 应该停在 PC=0 的 IN 指令上等", $time);
+        $display("");
+        $display("[%0t ns] 复位释放：CPU 应该停在 PC=0 的 IN 上等数据", $time);
         rst = 1'b0;
 
         repeat (20) @(posedge clk);
         send_byte(8'h41);                   // 'A'
 
-        // 等三个 OUT 都发完（3 x 2340 拍）
-        repeat (CLKS_PER_BIT * 12) @(posedge clk);
+        repeat (CLKS_PER_BIT * 32) @(posedge clk);
 
         $display("");
-        $display("[%0t ns] 结束。halted = %0d, dbg_a = 0x%02h", $time, halted, dbg_a);
+        $display("[%0t ns] 结束：halted = %0d, dbg_a = 0x%02h", $time, halted, dbg_a);
         $display("");
-        $display("请在 GTKWave 里检查：");
-        $display("  1. rx_valid 是不是只有 1 拍？");
-        $display("  2. in_valid 是不是一直高到 in_ack？");
-        $display("  3. dbg_pc 在 OUT 上是不是停了很久（tx_busy 期间）？");
+        $display("请在 GTKWave 里确认三件事：");
+        $display("  1. rx_valid 是不是只有 1 拍？（放大到 ns 级才看得见）");
+        $display("  2. in_valid 是不是一直高，直到 in_ack 出现？");
+        $display("  3. dbg_pc 停在 OUT 上时，是不是正好是 tx_busy 高的那 87us？");
         $finish;
     end
 
