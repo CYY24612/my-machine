@@ -1,0 +1,26 @@
+ADDR  BYTES        SOURCE
+----  -----------  ----------------------------------
+0000  05 1e        LDI 30
+0002  04 40        SUB k20
+0004  10 0c        JC  fail
+0006  05 0a        LDI 10
+0008  04 40        SUB k20
+000a  10 10        JC  have_c1
+000c  05 4e        LDI 78
+000e  08           OUT
+000f  0f           HLT
+0010  11 0c        JNC fail
+0012  05 1e        LDI 30
+0014  04 40        SUB k20
+0016  11 1a        JNC have_c0
+0018  06 0c        JMP fail
+001a  05 ff        LDI 255
+001c  03 41        ADD one
+001e  10 22        JC  add_ok
+0020  06 0c        JMP fail
+0022  05 59        LDI 89
+0024  08           OUT
+0025  0f           HLT
+0040               ORG 0x40
+0040  14           DB 20
+0041  01           DB 1

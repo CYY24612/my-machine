@@ -7,7 +7,7 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 
-TESTS="add:8 sum10:55 mul:42 array_sum:15 array_fill:9 jumpx_test:42"
+TESTS="add:8 sum10:55 mul:42 array_sum:15 array_fill:9 jumpx_test:42 carry_test:89"
 fail=0
 pass=0
 

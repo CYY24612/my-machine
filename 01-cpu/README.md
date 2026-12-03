@@ -256,7 +256,10 @@ TESTS="add:8 sum10:55 xxx:期望值"
 
 ---
 
-## 14 条指令（2026-11-17 新增 4 条）
+> **权威来源是 [`isa.md`](isa.md)**（含 C 标志语义、三个必踩的坑、加指令要同步的三处）。
+> 下表只是速查。
+
+## 18 条指令
 
 | 指令 | 编码 | 拍数 | 语义 | 用途 |
 | --- | --- | ---: | --- | --- |
@@ -276,6 +279,11 @@ TESTS="add:8 sum10:55 xxx:期望值"
 | **IN** | 0x0D | **2+等待** | `A = in_data`（等 in_valid），发 in_ack | 从串口读 |
 | **JMPX addr** | 0x0E | **3** | `PC = mem[addr]` | **间接跳（函数指针）** |
 | HLT | 0x0F | 2 | 停机 | — |
+| **JC addr** | **0x10** | **3** | `if C: PC = addr`（**C=借位/进位**） | 条件跳（大小比较） |
+| **JNC addr** | **0x11** | **3** | `if !C: PC = addr` | 条件跳（大小比较） |
+
+> ⚠️ `ADD` 设**进位**、`SUB` 设**借位**；`INC`/`DEC` **不动 C**。
+> ⚠️ 除 `LDI` 外，所有操作数都是**地址**，不是立即数。
 
 ### 新增两个测试程序
 
@@ -283,6 +291,7 @@ TESTS="add:8 sum10:55 xxx:期望值"
 | --- | --- | ---: | ---: |
 | `array_sum` | 用 **LDX** 遍历数组求和（1+2+3+4+5） | **15** | 178 |
 | `array_fill` | 用 **STX** 批量写入 9，再读回验证 | **9** | 135 |
+| `carry_test` | **C 标志 + JC/JNC**：SUB 借位、ADD 进位、跳与不跳共 5 个点 | **89** | — |
 
 ```bash
 python tools/asm.py programs/array_sum.asm -o programs/array_sum.hex -l programs/array_sum.lst
