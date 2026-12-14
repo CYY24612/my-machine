@@ -38,16 +38,21 @@ HLT = 0x0F
 
 ADDI = 0x12
 SUBI = 0x13
+CALL = 0x14
+RET = 0x15
+PUSH = 0x16
+POP = 0x17
 
-ADDR16 = {LDA, STA, ADD, SUB, JMP, JZ, LDX, STX, JMPX, JC, JNC}
+ADDR16 = {LDA, STA, ADD, SUB, JMP, JZ, LDX, STX, JMPX, JC, JNC, CALL}
 IMM8 = {LDI, ADDI, SUBI}
 NAMES = {NOP: "NOP", LDA: "LDA", STA: "STA", ADD: "ADD", SUB: "SUB",
          LDI: "LDI", JMP: "JMP", JZ: "JZ", OUT: "OUT", HLT: "HLT",
          INC: "INC", DEC: "DEC", LDX: "LDX", STX: "STX", IN: "IN", JMPX: "JMPX", JC: "JC", JNC: "JNC",
-         ADDI: "ADDI", SUBI: "SUBI"
+         ADDI: "ADDI", SUBI: "SUBI", CALL: "CALL", RET: "RET", PUSH: "PUSH", POP: "POP"
          }
 
 MEM_SIZE = 0x4000
+STACK_BASE = 0x3F00
 
 class CPU:
     def __init__(self, mem=None, trace=True):
@@ -61,6 +66,7 @@ class CPU:
         self.outputs = []
         self.trace = trace
         self.log = []
+        self.sp = 0xFF
 
     def _fetch(self):
         ir = self._rd(self.pc)
@@ -163,12 +169,33 @@ class CPU:
             self.halted = True
         elif ir == ADDI:
             s = self.a + operand
-            self.a = s & 0xFFFF
+            self.a = s & 0xFF
             self.z = int(self.a == 0)
-            self.c = int(s > 0xFFFF)
+            self.c = int(s > 0xFF)
         elif ir == SUBI:
             self.c = int(self.a < operand)
-            self.a = (self.a - operand) & 0xFFFF
+            self.a = (self.a - operand) & 0xFF
+            self.z = int(self.a == 0)
+        elif ir == CALL:
+            PC_hi = (self.pc >> 8) & 0xFF
+            PC_lo = self.pc & 0xFF
+            self.pc = operand
+            self._wr(STACK_BASE + self.sp, PC_hi)
+            self.sp = (self.sp - 1) & 0xFF
+            self._wr(STACK_BASE + self.sp, PC_lo)
+            self.sp = (self.sp - 1) & 0xFF
+        elif ir == RET:
+            self.sp = (self.sp + 1) & 0xFF
+            lo = self._rd(STACK_BASE + self.sp)
+            self.sp = (self.sp + 1) & 0xFF
+            hi = self._rd(STACK_BASE + self.sp)
+            self.pc = lo | (hi << 8)
+        elif ir == PUSH:
+            self._wr(STACK_BASE + self.sp, self.a)
+            self.sp = (self.sp - 1) & 0xFF
+        elif ir == POP:
+            self.sp = (self.sp + 1) & 0xFF
+            self.a = self._rd(STACK_BASE + self.sp)
             self.z = int(self.a == 0)
         else:
             pass
