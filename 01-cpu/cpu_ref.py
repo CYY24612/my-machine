@@ -44,7 +44,7 @@ NAMES = {NOP: "NOP", LDA: "LDA", STA: "STA", ADD: "ADD", SUB: "SUB",
 
 class CPU:
     def __init__(self, mem=None, trace=True):
-        self.mem = list(mem) if mem else [0] * 256
+        self.mem = list(mem) if mem else [0] * 16384
         self.pc = 0
         self.a = 0
         self.z = 0
@@ -144,7 +144,7 @@ class CPU:
 
 
 def load_hex(path):
-    mem = [0] * 256
+    mem = [0] * 16384
     text = Path(path).read_text(encoding="utf-8")
     i = 0
     for line in text.splitlines():
