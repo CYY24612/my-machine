@@ -22,7 +22,8 @@ done:
         HLT
 
 ; ---- 数据区放在程序之后，避免覆盖指令 ----
-        ORG 0x20
+; v0.3：地址指令变 3 字节，代码涨到 0x26，数据区从 0x20 挪到 0x40
+        ORG 0x40
 cnt:    DB 0
 result: DB 0
 seven:  DB 7

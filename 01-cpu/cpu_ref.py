@@ -57,13 +57,13 @@ class CPU:
 
     def _fetch(self):
         ir = self.mem[self.pc]
-        self.pc = (self.pc + 1) & 0xFF
+        self.pc = (self.pc + 1) & 0xFFFF
         self.cycles += 1
         return ir
 
     def _operand(self):
         v = self.mem[self.pc]
-        self.pc = (self.pc + 1) & 0xFF
+        self.pc = (self.pc + 1) & 0xFFFF
         self.cycles += 1
         return v
 
@@ -73,6 +73,9 @@ class CPU:
             return False
 
         ir = self._fetch()                      # S_FETCH
+        if self.pc > 0x3FFF:
+            return False
+
         pc_before = self.pc
         operand = None
         if ir in HAS_OPERAND:                   # S_EXEC (取操作数)
@@ -134,8 +137,8 @@ class CPU:
         else:
             pass
 
-        line = (f"cyc={self.cycles:3d}  pc={pc_before - 1:02X}  {NAMES.get(ir, '??'):3s}"
-                f"  op={('--' if operand is None else f'0x{operand:02X}')}"
+        line = (f"cyc={self.cycles:3d}  pc={pc_before - 1:04X}  {NAMES.get(ir, '??'):3s}"
+                f"  op={('--' if operand is None else f'0x{operand:04X}')}"
                 f"  A={self.a:3d}  Z={self.z} C={self.c} out={self.outputs[-1:] or ['-']}")
         self.log.append(line)
         if self.trace:

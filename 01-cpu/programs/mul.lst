@@ -1,22 +1,22 @@
-ADDR  BYTES        SOURCE
-----  -----------  ----------------------------------
-0000  05 00        LDI 0
-0002  02 21        STA result
-0004  05 06        LDI 6
-0006  02 20        STA cnt
-0008  01 21        LDA result
-000a  03 22        ADD seven
-000c  02 21        STA result
-000e  01 20        LDA cnt
-0010  04 23        SUB one
-0012  02 20        STA cnt
-0014  07 18        JZ  done
-0016  06 08        JMP loop
-0018  01 21        LDA result
-001a  08           OUT
-001b  0f           HLT
-0020               ORG 0x20
-0020  00           DB 0
-0021  00           DB 0
-0022  07           DB 7
-0023  01           DB 1
+ADDR  BYTES            SOURCE
+----  -----------------  ----------------------------------
+0000  05 00              LDI 0
+0002  02 41 00           STA result
+0005  05 06              LDI 6
+0007  02 40 00           STA cnt
+000a  01 41 00           LDA result
+000d  03 42 00           ADD seven
+0010  02 41 00           STA result
+0013  01 40 00           LDA cnt
+0016  04 43 00           SUB one
+0019  02 40 00           STA cnt
+001c  07 22 00           JZ  done
+001f  06 0a 00           JMP loop
+0022  01 41 00           LDA result
+0025  08                 OUT
+0026  0f                 HLT
+0040                     ORG 0x40
+0040  00                 DB 0
+0041  00                 DB 0
+0042  07                 DB 7
+0043  01                 DB 1
