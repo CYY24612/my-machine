@@ -36,10 +36,16 @@ JC = 0x10
 JNC = 0x11
 HLT = 0x0F
 
-HAS_OPERAND = {LDA, STA, ADD, SUB, LDI, JMP, JZ, LDX, STX, JMPX, JC, JNC}
+ADDI = 0x12
+SUBI = 0x13
+
+ADDR16 = {LDA, STA, ADD, SUB, JMP, JZ, LDX, STX, JMPX, JC, JNC}
+IMM8 = {LDI, ADDI, SUBI}
 NAMES = {NOP: "NOP", LDA: "LDA", STA: "STA", ADD: "ADD", SUB: "SUB",
          LDI: "LDI", JMP: "JMP", JZ: "JZ", OUT: "OUT", HLT: "HLT",
-         INC: "INC", DEC: "DEC", LDX: "LDX", STX: "STX", IN: "IN", JMPX: "JMPX", JC: "JC", JNC: "JNC"}
+         INC: "INC", DEC: "DEC", LDX: "LDX", STX: "STX", IN: "IN", JMPX: "JMPX", JC: "JC", JNC: "JNC",
+         ADDI: "ADDI", SUBI: "SUBI"
+         }
 
 MEM_SIZE = 0x4000
 
@@ -68,6 +74,14 @@ class CPU:
         self.cycles += 1
         return v
 
+    def _operand16(self):
+        lo = self._rd(self.pc);
+        self.pc = (self.pc + 1) & 0xFFFF
+        hi = self._rd(self.pc);
+        self.pc = (self.pc + 1) & 0xFFFF
+        self.cycles += 2
+        return lo | (hi << 8)
+
     def _rd(self, addr):
         if addr >= MEM_SIZE:
             return 0
@@ -89,8 +103,10 @@ class CPU:
 
         pc_before = self.pc
         operand = None
-        if ir in HAS_OPERAND:                   # S_EXEC (取操作数)
+        if ir in IMM8:                   # S_EXEC (取操作数)
             operand = self._operand()
+        elif ir in ADDR16:
+            operand = self._operand16()
         self.cycles += 1                        # S_EXEC / S_EXEC2 的执行拍
 
         if ir == NOP:
@@ -145,6 +161,15 @@ class CPU:
             self.outputs.append(self.a)
         elif ir == HLT:
             self.halted = True
+        elif ir == ADDI:
+            s = self.a + operand
+            self.a = s & 0xFFFF
+            self.z = int(self.a == 0)
+            self.c = int(s > 0xFFFF)
+        elif ir == SUBI:
+            self.c = int(self.a < operand)
+            self.a = (self.a - operand) & 0xFFFF
+            self.z = int(self.a == 0)
         else:
             pass
 
