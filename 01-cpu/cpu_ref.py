@@ -41,6 +41,7 @@ NAMES = {NOP: "NOP", LDA: "LDA", STA: "STA", ADD: "ADD", SUB: "SUB",
          LDI: "LDI", JMP: "JMP", JZ: "JZ", OUT: "OUT", HLT: "HLT",
          INC: "INC", DEC: "DEC", LDX: "LDX", STX: "STX", IN: "IN", JMPX: "JMPX", JC: "JC", JNC: "JNC"}
 
+MEM_SIZE = 0x4000
 
 class CPU:
     def __init__(self, mem=None, trace=True):
@@ -56,25 +57,35 @@ class CPU:
         self.log = []
 
     def _fetch(self):
-        ir = self.mem[self.pc]
+        ir = self._rd(self.pc)
         self.pc = (self.pc + 1) & 0xFFFF
         self.cycles += 1
         return ir
 
     def _operand(self):
-        v = self.mem[self.pc]
+        v = self._rd(self.pc)
         self.pc = (self.pc + 1) & 0xFFFF
         self.cycles += 1
         return v
+
+    def _rd(self, addr):
+        if addr >= MEM_SIZE:
+            return 0
+        return self.mem[addr]
+
+    def _wr(self, addr, val):
+        if addr >= MEM_SIZE:
+            return
+        self.mem[addr] = val
 
     def step(self):
         """执行一条指令，返回是否继续运行。"""
         if self.halted:
             return False
-
-        ir = self._fetch()                      # S_FETCH
         if self.pc > 0x3FFF:
             return False
+
+        ir = self._fetch()                      # S_FETCH
 
         pc_before = self.pc
         operand = None
@@ -88,18 +99,18 @@ class CPU:
             self.a = operand
             self.z = int(self.a == 0)
         elif ir == LDA:
-            self.a = self.mem[operand]
+            self.a = self._rd(operand)
             self.z = int(self.a == 0)
         elif ir == STA:
-            self.mem[operand] = self.a
+            self._wr(operand, self.a)
         elif ir == ADD:
-            s = self.a + self.mem[operand]
+            s = self.a + self._rd(operand)
             self.a = s & 0xFF
             self.z = int(self.a == 0)
             self.c = int(s > 0xFF)
         elif ir == SUB:
-            self.c = int(self.a < self.mem[operand])
-            self.a = (self.a - self.mem[operand]) & 0xFF
+            self.c = int(self.a < self._rd(operand))
+            self.a = (self.a - self._rd(operand)) & 0xFF
             self.z = int(self.a == 0)
         elif ir == JMP:
             self.pc = operand
@@ -119,17 +130,17 @@ class CPU:
             self.a = (self.a - 1) & 0xFF
             self.z = int(self.a == 0)
         elif ir == LDX:
-            self.a = self.mem[self.mem[operand]]
+            self.a = self._rd(self._rd(operand))
             self.z = int(self.a == 0)
         elif ir == STX:
-            self.mem[self.mem[operand]] = self.a
+            self._wr(self._rd(operand), self.a)
         elif ir == IN:
             if not self.inputs:
                 raise ValueError(f"IN 没有输入数据了 @ pc=0x{pc_before - 1:02X}")
             self.a = self.inputs.pop(0)
             self.z = int(self.a == 0)
         elif ir == JMPX:
-            self.pc = self.mem[operand]
+            self.pc = self._rd(operand)
         elif ir == OUT:
             self.outputs.append(self.a)
         elif ir == HLT:
