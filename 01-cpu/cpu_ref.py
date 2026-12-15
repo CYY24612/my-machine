@@ -42,13 +42,19 @@ CALL = 0x14
 RET = 0x15
 PUSH = 0x16
 POP = 0x17
+SETP = 0x18
+LDP = 0x19
+STP = 0x1A
+LDPI = 0x1B
 
-ADDR16 = {LDA, STA, ADD, SUB, JMP, JZ, LDX, STX, JMPX, JC, JNC, CALL}
+ADDR16 = {LDA, STA, ADD, SUB, JMP, JZ, LDX, STX, JMPX, JC, JNC, CALL, SETP}
 IMM8 = {LDI, ADDI, SUBI}
+IMM16 = {LDPI}
 NAMES = {NOP: "NOP", LDA: "LDA", STA: "STA", ADD: "ADD", SUB: "SUB",
          LDI: "LDI", JMP: "JMP", JZ: "JZ", OUT: "OUT", HLT: "HLT",
          INC: "INC", DEC: "DEC", LDX: "LDX", STX: "STX", IN: "IN", JMPX: "JMPX", JC: "JC", JNC: "JNC",
-         ADDI: "ADDI", SUBI: "SUBI", CALL: "CALL", RET: "RET", PUSH: "PUSH", POP: "POP"
+         ADDI: "ADDI", SUBI: "SUBI", CALL: "CALL", RET: "RET", PUSH: "PUSH", POP: "POP",
+         SETP: "SETP", LDP: "LDP", STP: "STP", LDPI: "LDPI"
          }
 
 MEM_SIZE = 0x4000
@@ -67,6 +73,7 @@ class CPU:
         self.trace = trace
         self.log = []
         self.sp = 0xFF
+        self.p = 0
 
     def _fetch(self):
         ir = self._rd(self.pc)
@@ -109,9 +116,11 @@ class CPU:
 
         pc_before = self.pc
         operand = None
-        if ir in IMM8:                   # S_EXEC (取操作数)
+        if ir in ADDR16:
+            operand = self._operand16()
+        elif ir in IMM8:                   # S_EXEC (取操作数)
             operand = self._operand()
-        elif ir in ADDR16:
+        elif ir in IMM16:
             operand = self._operand16()
         self.cycles += 1                        # S_EXEC / S_EXEC2 的执行拍
 
@@ -197,12 +206,25 @@ class CPU:
             self.sp = (self.sp + 1) & 0xFF
             self.a = self._rd(STACK_BASE + self.sp)
             self.z = int(self.a == 0)
+        elif ir == SETP:
+            lo = self._rd(operand)
+            hi = self._rd(operand + 1)
+            self.p = lo | (hi << 8)
+        elif ir == LDPI:
+            self.p = operand
+        elif ir == LDP:
+            self.a = self._rd(self.p)
+            self.z = (self.a == 0)
+            self.p = (self.p + 1) & 0xFFFF
+        elif ir == STP:
+            self._wr(self.p, self.a)
+            self.p = (self.p + 1) & 0xFFFF
         else:
             pass
 
         line = (f"cyc={self.cycles:3d}  pc={pc_before - 1:04X}  {NAMES.get(ir, '??'):3s}"
                 f"  op={('--' if operand is None else f'0x{operand:04X}')}"
-                f"  A={self.a:3d}  Z={self.z} C={self.c} out={self.outputs[-1:] or ['-']}")
+                f"  A={self.a:3d}  Z={self.z} C={self.c} SP={self.sp:02X} P={self.p:04X} out={self.outputs[-1:] or ['-']}")
         self.log.append(line)
         if self.trace:
             print(line)
