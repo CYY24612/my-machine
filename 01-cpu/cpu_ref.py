@@ -214,7 +214,7 @@ class CPU:
             self.p = operand
         elif ir == LDP:
             self.a = self._rd(self.p)
-            self.z = (self.a == 0)
+            self.z = int(self.a == 0)
             self.p = (self.p + 1) & 0xFFFF
         elif ir == STP:
             self._wr(self.p, self.a)

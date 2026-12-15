@@ -20,7 +20,7 @@ module cpu (
     output reg        in_ack,
     output reg        halted,     // HLT 后为 1
     // 调试观察
-    output wire [7:0] dbg_pc,
+    output wire [15:0] dbg_pc,
     output wire [7:0] dbg_a,
     output wire [7:0] dbg_ir,
     output wire       dbg_z
@@ -32,26 +32,51 @@ module cpu (
                OP_OUT = 8'h08, OP_HLT = 8'h0F,
                OP_INC = 8'h09, OP_DEC = 8'h0A, OP_LDX = 8'h0B, OP_STX = 8'h0C,
                OP_IN = 8'h0D, OP_JMPX = 8'h0E,
-               OP_JC = 8'h10, OP_JNC = 8'h11;
+               OP_JC = 8'h10, OP_JNC = 8'h11,
+               OP_ADDI = 8'h12, OP_SUBI = 8'h13;
 
     // ---- 状态 ----
-    localparam S_FETCH = 2'd0, S_EXEC = 2'd1, S_EXEC2 = 2'd2, S_STOP = 2'd3;
+    localparam S_FETCH = 3'd0, S_OP1 = 3'd1, S_OP2 = 3'd2, S_EXEC = 3'd3, S_EXEC2 = 3'd4, S_EXEC3 = 3'd5, S_STOP = 3'd6;
 
-    reg [7:0] mem [0:255];
-    reg [7:0] pc, a, ir, tmp;
+    reg [7:0] mem [0:16383];
+    reg [15:0] pc, tmp, ptr;
+    reg [7:0] a, ir;
     reg       z;
     reg       c;
-    reg [1:0] state;
+    reg [2:0] state;
 
     assign dbg_pc = pc;
     assign dbg_a  = a;
     assign dbg_ir = ir;
     assign dbg_z  = z;
 
+    function is_operand;
+        input [7:0] op;
+        begin
+            case (op)
+                OP_LDA, OP_STA, OP_ADD, OP_SUB, OP_JMP, OP_JZ,
+                OP_JC, OP_JNC, OP_LDX, OP_STX, OP_JMPX,
+                OP_LDI, OP_ADDI, OP_SUBI: is_operand = 1'b1;
+                default:                   is_operand = 1'b0;
+            endcase
+        end
+    endfunction
+
+    function is_addr16;
+        input [7:0] op;
+        begin
+            case (op)
+                OP_LDA, OP_STA, OP_ADD, OP_SUB, OP_JMP, OP_JZ,
+                OP_JC, OP_JNC, OP_LDX, OP_STX, OP_JMPX: is_addr16 = 1'b1;
+                default:                                is_addr16 = 1'b0;
+            endcase
+        end
+    endfunction
+
     // ---- 程序装载 ----
     integer i;
     initial begin
-        for (i = 0; i < 256; i = i + 1)
+        for (i = 0; i < 16384; i = i + 1)
             mem[i] = 8'h00;
         $readmemh("programs/prog.hex", mem);  // 由 run.sh 把要跑的程序拷成 prog.hex
     end
@@ -59,10 +84,11 @@ module cpu (
     // ---- 主状态机 ----
     always @(posedge clk) begin
         if (rst) begin
-            pc        <= 8'h00;
+            pc        <= 16'h0000;
             a         <= 8'h00;
             ir        <= 8'h00;
-            tmp       <= 8'h00;
+            tmp       <= 16'h0000;
+            ptr       <= 16'h0000;
             z         <= 1'b0;
             c         <= 1'b0;
             state     <= S_FETCH;
@@ -75,10 +101,22 @@ module cpu (
                 // 第 1 拍：取指令
                 S_FETCH: begin
                     ir        <= mem[pc];
-                    pc        <= pc + 8'd1;
+                    pc        <= pc + 16'd1;
                     out_valid <= 1'b0;          // OUT 只亮一拍
                     in_ack    <= 1'b0;
-                    state     <= S_EXEC;
+                    state     <= is_operand(mem[pc]) ? S_OP1 : S_EXEC;
+                end
+
+                S_OP1: begin
+                    tmp[7:0] <= mem[pc];
+                    pc       <= pc + 16'd1;
+                    state    <= is_addr16(ir) ? S_OP2 : S_EXEC;
+                end
+            
+                S_OP2: begin
+                    tmp[15:8] <= mem[pc];
+                    pc       <= pc + 16'd1;
+                    state    <= S_EXEC;
                 end
 
                 // 第 2 拍：单字节指令直接执行；带操作数的先取操作数
@@ -110,54 +148,61 @@ module cpu (
                                      in_ack <= 1'b1;
                                      state <= S_FETCH;
                                  end
-                        default: begin              // 带操作数的指令
-                                    case (ir)
-                                        OP_LDA, OP_STA, OP_ADD, OP_SUB,
-                                        OP_LDI, OP_JMP, OP_JZ,
-                                        OP_LDX, OP_STX, OP_JMPX,
-                                        OP_JC, OP_JNC: begin
-                                                tmp <= mem[pc];
-                                                pc <= pc + 8'd1;
-                                                state <= S_EXEC2; 
-                                            end
-                                        default:  state <= S_FETCH;
-                                    endcase
-                                 end
+                        OP_LDI: begin
+                                    a <= tmp[7:0];
+                                    z <= (tmp[7:0] == 8'h00);
+                                    state <= S_FETCH;
+                                end
+                        OP_ADDI: begin
+                                    a <= a + tmp[7:0];
+                                    z <= ((a + tmp[7:0]) == 8'h00);
+                                    c <= (({1'b0, a} + {1'b0, tmp[7:0]}) > 9'h0FF);
+                                    state <= S_FETCH;
+                                end
+                        OP_SUBI: begin
+                                    c <= (a < tmp[7:0]);
+                                    a <= a - tmp[7:0];
+                                    z <= ((a - tmp[7:0]) == 8'h00);
+                                    state <= S_FETCH;
+                                end
+
+                        OP_LDA  : begin a <= mem[tmp]; z <= (mem[tmp] == 8'h00); state <= S_FETCH; end
+                        OP_STA  : begin mem[tmp] <= a; state <= S_FETCH; end
+                        OP_ADD  : begin 
+                                    a <= a + mem[tmp]; 
+                                    z <= ((a + mem[tmp]) == 8'h00);
+                                    c <= (({1'b0, a} + {1'b0, mem[tmp]}) > 9'h0FF);
+                                    state <= S_FETCH;
+                                  end
+                        OP_SUB  : begin 
+                                    a <= a - mem[tmp]; 
+                                    z <= ((a - mem[tmp]) == 8'h00);
+                                    c <= (a < mem[tmp]);
+                                    state <= S_FETCH; 
+                                  end
+
+                        OP_JMP  : begin pc <= tmp; state <= S_FETCH; end
+                        OP_JZ   : begin if (z) pc <= tmp; state <= S_FETCH; end
+                        OP_JC   : begin if (c) pc <= tmp; state <= S_FETCH; end
+                        OP_JNC  : begin if (!c) pc <= tmp; state <= S_FETCH; end
+
+                        OP_LDX, OP_STX, OP_JMPX: begin
+                                    ptr[7:0] <= mem[tmp];
+                                    state <= S_EXEC2;
+                                end
+                        default: state <= S_FETCH;
                     endcase
                 end
 
                 // 第 3 拍：用 tmp（操作数）执行
                 S_EXEC2: begin
                     case (ir)
-                        OP_LDI: begin
-                                    a <= tmp;
-                                    z <= (tmp == 8'h00);
-                                end
-                        OP_LDA: begin
-                                    a <= mem[tmp];
-                                    z <= (mem[tmp] == 8'h00);
-                                end
-                        OP_STA: mem[tmp] <= a;
-                        OP_ADD: begin
-                                    a <= a + mem[tmp];
-                                    z <= ((a + mem[tmp]) == 8'h00);
-                                    c <= (({1'b0, a} + {1'b0, mem[tmp]}) > 9'h0FF);
-                                end
-                        OP_SUB: begin
-                                    a <= a - mem[tmp];
-                                    z <= ((a - mem[tmp]) == 8'h00);
-                                    c <= (a < mem[tmp]);
-                                end
                         OP_LDX: begin                       // 间接读：A = mem[mem[tmp]]
-                                    a <= mem[mem[tmp]];
-                                    z <= (mem[mem[tmp]] == 8'h00);
+                                    a <= mem[ptr[7:0]];
+                                    z <= (mem[ptr[7:0]] == 8'h00);
                                 end
-                        OP_STX: mem[mem[tmp]] <= a;         // 间接写
-                        OP_JMPX: pc <= mem[tmp];     // 间接跳：PC = mem[操作数]
-                        OP_JMP: pc <= tmp;
-                        OP_JZ:  if (z) pc <= tmp;
-                        OP_JC:  if (c) pc <= tmp;
-                        OP_JNC: if (!c) pc <= tmp;
+                        OP_STX: mem[ptr[7:0]] <= a;         // 间接写
+                        OP_JMPX: pc <= {8'h00, ptr[7:0]};
                         default: ;
                     endcase
                     state <= S_FETCH;
