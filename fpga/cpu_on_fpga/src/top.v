@@ -37,7 +37,8 @@ module top (
     wire cpu_rst = rst_sync[1];
 
     // ---- CPU 接口 ----
-    wire [7:0] out_data, dbg_pc, dbg_a, dbg_ir;
+    wire [7:0]  out_data, dbg_a, dbg_ir;
+    wire [15:0] dbg_pc;
     wire       out_valid, halted, in_ack, dbg_z;
 
     // ---- 接收链路 ----

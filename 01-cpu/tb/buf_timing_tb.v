@@ -36,7 +36,8 @@ module buf_timing_tb;
 
     wire [7:0] out_data;
     wire       out_valid, halted;
-    wire [7:0] dbg_pc, dbg_a, dbg_ir;
+    wire [15:0] dbg_pc;
+    wire [7:0]  dbg_a, dbg_ir;
     wire       dbg_z;
 
     wire tx_line, tx_busy;
