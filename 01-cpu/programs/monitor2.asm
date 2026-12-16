@@ -1,4 +1,9 @@
+        ORG 0x0000
+        JMP start
 
+        ORG 0x0100
+
+start:
 H0:
         IN
         SUB C_AA
@@ -78,14 +83,14 @@ RUN:    LDA AD
         STA SLOT
         JMPX SLOT           ; PC = mem[SLOT] = 入口地址
 
-        ORG 0x70
+        ORG 0x0200
 C_AA:   DB 0xAA
 C_55:   DB 0x55
 C_TPING:   DB 0x06
 C_TRUN:   DB 0x05
 C_A5:   DB 0xA5
 
-        ORG 0x78
+        ORG 0x0210
 TY:     DB 0
 LN:     DB 0
 CN:     DB 0
