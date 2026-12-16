@@ -33,10 +33,16 @@ module cpu (
                OP_INC = 8'h09, OP_DEC = 8'h0A, OP_LDX = 8'h0B, OP_STX = 8'h0C,
                OP_IN = 8'h0D, OP_JMPX = 8'h0E,
                OP_JC = 8'h10, OP_JNC = 8'h11,
-               OP_ADDI = 8'h12, OP_SUBI = 8'h13;
+               OP_ADDI = 8'h12, OP_SUBI = 8'h13,
+               OP_CALL = 8'h14, OP_RET = 8'h15, OP_PUSH = 8'h16, OP_POP = 8'h17,
+               OP_SETP = 8'h18, OP_LDP = 8'h19, OP_STP = 8'h1A, OP_LDPI = 8'h1B;
 
     // ---- 状态 ----
     localparam S_FETCH = 3'd0, S_OP1 = 3'd1, S_OP2 = 3'd2, S_EXEC = 3'd3, S_EXEC2 = 3'd4, S_EXEC3 = 3'd5, S_STOP = 3'd6;
+    localparam [15:0] STACK_BASE = 16'h3F00;
+
+    reg [7:0] sp;
+    reg [15:0] p;
 
     reg [7:0] mem [0:16383];
     reg [15:0] pc, tmp, ptr;
@@ -56,7 +62,8 @@ module cpu (
             case (op)
                 OP_LDA, OP_STA, OP_ADD, OP_SUB, OP_JMP, OP_JZ,
                 OP_JC, OP_JNC, OP_LDX, OP_STX, OP_JMPX,
-                OP_LDI, OP_ADDI, OP_SUBI: is_operand = 1'b1;
+                OP_LDI, OP_ADDI, OP_SUBI,
+                OP_CALL, OP_SETP, OP_LDPI: is_operand = 1'b1;
                 default:                   is_operand = 1'b0;
             endcase
         end
@@ -67,8 +74,19 @@ module cpu (
         begin
             case (op)
                 OP_LDA, OP_STA, OP_ADD, OP_SUB, OP_JMP, OP_JZ,
-                OP_JC, OP_JNC, OP_LDX, OP_STX, OP_JMPX: is_addr16 = 1'b1;
+                OP_JC, OP_JNC, OP_LDX, OP_STX, OP_JMPX,
+                OP_CALL, OP_SETP: is_addr16 = 1'b1;
                 default:                                is_addr16 = 1'b0;
+            endcase
+        end
+    endfunction
+
+    function is_imm16;
+        input [7:0] op;
+        begin
+            case (op)
+                OP_LDPI: is_imm16 = 1'b1;
+                default:                                is_imm16 = 1'b0;
             endcase
         end
     endfunction
@@ -89,6 +107,8 @@ module cpu (
             ir        <= 8'h00;
             tmp       <= 16'h0000;
             ptr       <= 16'h0000;
+            sp        <= 8'hFF;
+            p         <= 16'h0000;
             z         <= 1'b0;
             c         <= 1'b0;
             state     <= S_FETCH;
@@ -110,7 +130,7 @@ module cpu (
                 S_OP1: begin
                     tmp[7:0] <= mem[pc];
                     pc       <= pc + 16'd1;
-                    state    <= is_addr16(ir) ? S_OP2 : S_EXEC;
+                    state    <= (is_addr16(ir) || is_imm16(ir)) ? S_OP2 : S_EXEC;
                 end
             
                 S_OP2: begin
@@ -190,6 +210,27 @@ module cpu (
                                     ptr[7:0] <= mem[tmp];
                                     state <= S_EXEC2;
                                 end
+                        OP_LDPI : begin p <= tmp; state <= S_FETCH; end
+                        OP_LDP  : begin a <= mem[p]; z <= (mem[p] == 8'h00); p <= p + 16'd1; state <= S_FETCH; end
+                        OP_STP  : begin mem[p] <= a; p <= p + 16'd1; state <= S_FETCH; end
+                        OP_PUSH : begin mem[STACK_BASE + sp] <= a; sp <= sp - 8'd1; state <= S_FETCH; end
+                        OP_POP  : begin
+                                    sp <= sp + 8'd1;
+                                    a <= mem[STACK_BASE + sp + 16'd1];
+                                    z <= (mem[STACK_BASE + sp + 16'd1] == 8'h00);
+                                    state <= S_FETCH;
+                                  end
+                        OP_SETP : begin ptr[7:0] <= mem[tmp]; state <= S_EXEC2; end
+                        OP_CALL : begin 
+                                    mem[STACK_BASE + sp] <= pc[15:8];
+                                    sp <= sp - 8'd1;
+                                    state <= S_EXEC2;
+                                  end
+                        OP_RET  : begin
+                                    sp <= sp + 8'd1;
+                                    ptr[7:0] <= mem[STACK_BASE + sp + 16'd1];
+                                    state <= S_EXEC2;
+                                  end
                         default: state <= S_FETCH;
                     endcase
                 end
@@ -200,9 +241,28 @@ module cpu (
                         OP_LDX: begin                       // 间接读：A = mem[mem[tmp]]
                                     a <= mem[ptr[7:0]];
                                     z <= (mem[ptr[7:0]] == 8'h00);
+                                    state <= S_FETCH;
                                 end
-                        OP_STX: mem[ptr[7:0]] <= a;         // 间接写
-                        OP_JMPX: pc <= {8'h00, ptr[7:0]};
+                        OP_STX: begin mem[ptr[7:0]] <= a; state <= S_FETCH; end
+                        OP_JMPX: begin pc <= {8'h00, ptr[7:0]}; state <= S_FETCH; end
+                        OP_SETP: begin p <= {mem[tmp + 16'd1], ptr[7:0]}; state <= S_FETCH; end
+                        OP_CALL: begin 
+                                    mem[STACK_BASE + sp] <= pc[7:0];
+                                    sp <= sp - 8'd1;
+                                    state <= S_EXEC3;
+                                 end
+                        OP_RET : begin
+                                    sp <= sp + 8'd1;
+                                    pc <= {mem[STACK_BASE + sp + 16'd1], ptr[7:0]};
+                                    state <= S_FETCH;
+                                 end
+                        default: state <= S_FETCH;
+                    endcase
+                end
+                
+                S_EXEC3: begin
+                    case (ir)
+                        OP_CALL: pc <= tmp;
                         default: ;
                     endcase
                     state <= S_FETCH;
