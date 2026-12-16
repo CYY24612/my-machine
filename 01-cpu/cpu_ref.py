@@ -163,8 +163,10 @@ class CPU:
         elif ir == LDX:
             self.a = self._rd(self._rd(operand))
             self.z = int(self.a == 0)
+            self.cycles += 1            # RTL: 指针字节 + 数据分两拍
         elif ir == STX:
             self._wr(self._rd(operand), self.a)
+            self.cycles += 1
         elif ir == IN:
             if not self.inputs:
                 raise ValueError(f"IN 没有输入数据了 @ pc=0x{pc_before - 1:02X}")
@@ -172,6 +174,7 @@ class CPU:
             self.z = int(self.a == 0)
         elif ir == JMPX:
             self.pc = self._rd(operand)
+            self.cycles += 1
         elif ir == OUT:
             self.outputs.append(self.a)
         elif ir == HLT:
@@ -193,12 +196,14 @@ class CPU:
             self.sp = (self.sp - 1) & 0xFF
             self._wr(STACK_BASE + self.sp, PC_lo)
             self.sp = (self.sp - 1) & 0xFF
+            self.cycles += 2            # RTL: 压 hi、压 lo 各一拍
         elif ir == RET:
             self.sp = (self.sp + 1) & 0xFF
             lo = self._rd(STACK_BASE + self.sp)
             self.sp = (self.sp + 1) & 0xFF
             hi = self._rd(STACK_BASE + self.sp)
             self.pc = lo | (hi << 8)
+            self.cycles += 1            # RTL: 两次出栈 + 设 pc
         elif ir == PUSH:
             self._wr(STACK_BASE + self.sp, self.a)
             self.sp = (self.sp - 1) & 0xFF
@@ -210,6 +215,7 @@ class CPU:
             lo = self._rd(operand)
             hi = self._rd(operand + 1)
             self.p = lo | (hi << 8)
+            self.cycles += 1            # RTL: lo、hi 分两拍读
         elif ir == LDPI:
             self.p = operand
         elif ir == LDP:

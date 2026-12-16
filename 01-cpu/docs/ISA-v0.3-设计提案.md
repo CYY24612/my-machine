@@ -1,6 +1,6 @@
 # ISA v0.3 设计提案
 
-> 状态：**待评审**（未实现）
+> 状态：**已实现**（2026-12-16，`run.sh` 16/16）
 > 目标：让 CPU 能跑"超过 256 字节的程序"，为 ⑥（解释器）铺地基
 > 前置阅读：[`isa.md`](../isa.md)（v0.2，18 条指令）
 
@@ -103,22 +103,22 @@
 | OUT | 0x08 | — | 1 | 2+等 | 输出 A（等 ready） |
 | INC | 0x09 | — | 1 | 2 | `A++`；Z 更新 |
 | DEC | 0x0A | — | 1 | 2 | `A--`；Z 更新 |
-| LDX a | 0x0B | addr16 | 3 | 4 | `A = mem[mem[addr]]`（指针**仍 8 位**，见 §7.6） |
-| STX a | 0x0C | addr16 | 3 | 4 | `mem[mem[addr]] = A`（指针**仍 8 位**） |
+| LDX a | 0x0B | addr16 | 3 | **5** | `A = mem[mem[addr]]`（指针**仍 8 位**，见 §7.6） |
+| STX a | 0x0C | addr16 | 3 | **5** | `mem[mem[addr]] = A`（指针**仍 8 位**） |
 | IN | 0x0D | — | 1 | 2+等 | `A = in_data`，发 ack |
-| JMPX a | 0x0E | addr16 | 3 | 4 | `PC = mem[addr]`（目标**仍 8 位**） |
+| JMPX a | 0x0E | addr16 | 3 | **5** | `PC = mem[addr]`（目标**仍 8 位**） |
 | HLT | 0x0F | — | 1 | 2 | 停机 |
 | JC a | 0x10 | addr16 | 3 | 4 | `if C: PC = addr` |
 | JNC a | 0x11 | addr16 | 3 | 4 | `if !C: PC = addr` |
 | **ADDI v** | **0x12** | imm8 | 2 | 3 | `A += v`；Z、C 更新 |
 | **SUBI v** | **0x13** | imm8 | 2 | 3 | `A -= v`；Z、C 更新 |
 | **CALL a** | **0x14** | addr16 | 3 | **6** | 压返回地址（2B）后 `PC = addr` |
-| **RET** | **0x15** | — | 1 | **5** | 弹出 2B → PC |
-| **PUSH** | **0x16** | — | 1 | 3 | `mem16[STACK+SP] = A; SP--` |
-| **POP** | **0x17** | — | 1 | 3 | `SP++; A = mem16[STACK+SP]` |
-| **SETP a** | **0x18** | addr16 | 3 | 4 | `P = mem16[addr]`（从内存装指针） |
-| **LDP** | **0x19** | — | 1 | 4 | `A = mem[P]; P++` |
-| **STP** | **0x1A** | — | 1 | 4 | `mem[P] = A; P++` |
+| **RET** | **0x15** | — | 1 | **3** | 弹出 2B → PC |
+| **PUSH** | **0x16** | — | 1 | **2** | `mem16[STACK+SP] = A; SP--` |
+| **POP** | **0x17** | — | 1 | **2** | `SP++; A = mem16[STACK+SP]` |
+| **SETP a** | **0x18** | addr16 | 3 | **5** | `P = mem16[addr]`（从内存装指针） |
+| **LDP** | **0x19** | — | 1 | **2** | `A = mem[P]; P++` |
+| **STP** | **0x1A** | — | 1 | **2** | `mem[P] = A; P++` |
 | **LDPI v16** | **0x1B** | imm16 | 3 | 4 | `P = v16`（立即数装指针） |
 
 **合计 27 条**（v0.2 的 18 条 + 9 条新）
@@ -133,25 +133,32 @@
 
 ## 5. 状态机与拍数
 
-### 5.1 五状态
+### 5.1 七状态（已实现，2026-12-16）
 
 ```
-S_FETCH : ir = mem16[pc]; pc++                → 按 ir 分派
-S_OP1   : (地址类) tmp_lo = mem16[pc]; pc++   → S_OP2
-S_OP2   : (地址类) tmp_hi = mem16[pc]; pc++   → S_EXEC
-S_EXEC  : 执行（单字节指令也从这里走）          → S_FETCH
+S_FETCH : ir = mem[pc]; pc++                          → 按 ir 分派（is_operand）
+S_OP1   : tmp[7:0] = mem[pc]; pc++                    → is_addr16||is_imm16 ? S_OP2 : S_EXEC
+S_OP2   : tmp[15:8] = mem[pc]; pc++                   → S_EXEC
+S_EXEC  : 执行（单字节/立即数/地址类的主拍）             → 视 ir 而定
+S_EXEC2 : 多拍指令第二拍（LDX/STX/JMPX 用 ptr；SETP；CALL 压 lo；RET 弹）→ 视 ir
+S_EXEC3 : 第三拍（只有 CALL：pc <= tmp）                → S_FETCH
 S_STOP  : halted
 ```
 
 | 指令类型 | 状态序列 | 拍数 |
 | --- | --- | ---: |
 | 单字节 | FETCH → EXEC | 2 |
-| 立即数 | FETCH → EXEC(取imm) → EXEC2(执行) | 3 |
+| 立即数 | FETCH → OP1 → EXEC | 3 |
 | 地址 | FETCH → OP1 → OP2 → EXEC | 4 |
-| CALL | FETCH → OP1 → OP2 → EXEC → EXEC2(压hi) → EXEC3(压lo+跳) | 6 |
-| RET | FETCH → EXEC → EXEC2(pop lo) → EXEC3(pop hi) | 5 |
+| LDX/STX/JMPX | FETCH → OP1 → OP2 → EXEC(读指针字节) → EXEC2(用 ptr[7:0]) | 5 |
+| SETP | FETCH → OP1 → OP2 → EXEC(读 lo) → EXEC2(读 hi 并设 P) | 5 |
+| LDPI | FETCH → OP1 → OP2 → EXEC | 4 |
+| CALL | FETCH → OP1 → OP2 → EXEC(压 hi) → EXEC2(压 lo) → EXEC3(pc<=tmp) | 6 |
+| RET | FETCH → EXEC(sp++ 读 lo) → EXEC2(sp++ 读 hi 并设 pc) | 3 |
+| PUSH/POP/LDP/STP | FETCH → EXEC | 2 |
 
-> **实现提示**：可以复用现有 `S_EXEC`/`S_EXEC2` 命名，只加 `S_OP1`/`S_OP2`；也可以重排。**建议重排成上面这 5 个名字**，更清楚。
+> **实测**：`run.sh` 16/16 通过（2026-12-16）。RTL 的 `tb/cpu_tb.v` 计数比模型多 1 拍（停机检测那一拍），
+> 其余逐个指令对齐：`add` 模型 18 / RTL 19，`call_ret_test` 27 / 28，`ptr_test` 72 / 73。
 
 ### 5.2 拍数变化的影响
 
